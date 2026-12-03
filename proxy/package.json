@@ -1,0 +1,8 @@
+{
+  "name": "cogni-proxy",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "22.x" },
+  "scripts": { "test": "node --test --experimental-test-module-mocks" },
+  "dependencies": { "firebase-admin": "^13.0.0" }
+}
