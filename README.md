@@ -81,7 +81,7 @@ Um compromisso com custo cria, de uma só vez, o item na agenda e a previsão no
 
 - **Java 11** · Android SDK 37 (mínimo 24) · AGP 9.3 · Material Components
 - **Firebase Authentication** (e-mail/senha) e **Cloud Firestore**
-- **Groq** (`openai/gpt-oss-120b`) via Retrofit para interpretar as frases
+- **Groq** (`qwen/qwen3.8-27b`, com `openai/gpt-oss-20b` de reserva) para interpretar as frases, chamado por um **proxy** próprio (pasta `proxy/`, na Vercel)
 - API pública do **Banco Central** para o CDI
 - Room (registros locais legados)
 
@@ -97,14 +97,16 @@ Um compromisso com custo cria, de uma só vez, o item na agenda e a previsão no
     - **`localDebug`**: roda offline, com dados só no aparelho e sem login (app **Cogni Local**).
 4. Selecione o emulador ou o celular e clique em ▶.
 
-### 2. Chave da IA (opcional)
-No arquivo **`local.properties`**, na raiz do projeto (ao lado da linha `sdk.dir`), coloque:
+### 2. IA pelo proxy (opcional)
+O app não guarda a chave da IA. Ele manda a frase e o token de login para o **proxy** (pasta `proxy/`), que confere o login, aplica um limite diário por pessoa, monta o prompt e chama o Groq. Para configurar, veja `proxy/README.md`.
+
+Depois do deploy, no arquivo **`local.properties`** (na raiz, ao lado de `sdk.dir`), coloque o endereço do proxy:
 
 ```properties
-GROQ_API_KEY=SUA_CHAVE
+PROXY_URL=https://seu-proxy.vercel.app
 ```
 
-Escreva sem aspas. **Nunca envie esse arquivo ao GitHub**: ele já está no `.gitignore`. Sem a chave, o app usa um interpretador local que reconhece os exemplos principais.
+Escreva sem aspas. Sem o `PROXY_URL`, o app usa um interpretador local que reconhece os exemplos principais.
 
 ### 3. Firebase
 A variante `connectedDebug` usa o `app/google-services.json` do projeto. Para usar outro projeto Firebase:
