@@ -1,17 +1,13 @@
 package com.example.organizadoria.financeiro.ui;
 import android.widget.*;
-import com.example.organizadoria.ApiService;
 import com.example.organizadoria.AppSession;
+import com.example.organizadoria.IaProxy;
 import com.example.organizadoria.BuildConfig;
 import com.example.organizadoria.RemoteCommandCodec;
 import com.example.organizadoria.financeiro.domain.*;
 import com.example.organizadoria.financeiro.network.CdiRepository;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.textfield.TextInputEditText;
-import com.google.gson.JsonArray;
-import com.google.gson.JsonObject;
-import retrofit2.*;
-import retrofit2.converter.gson.GsonConverterFactory;
 import java.util.*;
 import static com.example.organizadoria.financeiro.domain.FinanceState.*;
 import static com.example.organizadoria.financeiro.domain.FinanceEngine.*;
@@ -19,10 +15,10 @@ import static com.example.organizadoria.financeiro.ui.FinanceUi.*;
 /** Interpreta e apresenta uma prévia; grava apenas após confirmação explícita. */
 final class FinanceAssistant {
  private final FinanceFragment f;private final LinearLayout output;private final TextInputEditText input;private final MaterialButton analyze;private final String uid;
- private Call<JsonObject> request;private boolean closed,busy;
+ private Runnable request;private boolean closed,busy;
  FinanceAssistant(FinanceFragment fragment,LinearLayout p){
   f=fragment;uid=AppSession.uid(f.requireContext());eyebrow(p,"MENOS CAMPOS. MAIS CLAREZA.");add(p,text(p.getContext(),"Conte o que\nquer organizar.",28,WHITE,true),12);note(p,"Uma frase basta. Você revisa os valores antes de confirmar.");Form form=new Form(p.getContext());input=form.field("command","O que aconteceu?",f.assistantText,android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);input.setSingleLine(false);input.setMinLines(3);input.setMaxLines(7);FinanceOnboarding.watch(input,this::textChanged);form.scroll.removeView(form.body);add(p,form.body,12);analyze=button(p,"Revisar com o Cogni",this::analyze,true);output=column(p.getContext());add(p,output,16);section(p,"Pode falar assim",null,null);button(p,"Gastei R$40 no corte",()->example("Gastei R$40 no corte"),false);button(p,"Recebo R$3.000 todo dia 5",()->example("Todo dia 5 recebo R$3.000 e quero investir R$500 por mês"),false);button(p,"Tenho R$8.000 a 100% do CDI",()->example("Tenho R$8.000 a 100% do CDI e aporto R$500 por mês por 5 anos"),false);
-  note(p,BuildConfig.LOCAL_ONLY?"Modo local: exemplos interpretados no aparelho. A IA conectada e o CDI automático estão na variante connected.":BuildConfig.GROQ_API_KEY.trim().isEmpty()?"IA remota não configurada nesta instalação. Os exemplos são interpretados no aparelho; o CDI continua disponível.":"Sua frase é interpretada pela IA conectada. Nenhuma movimentação é confirmada sozinha.");
+  note(p,BuildConfig.LOCAL_ONLY?"Modo local: exemplos interpretados no aparelho. A IA conectada e o CDI automático estão na variante connected.":!IaProxy.configurado()?"IA remota não configurada nesta instalação. Os exemplos são interpretados no aparelho; o CDI continua disponível.":"Sua frase é interpretada pela IA conectada. Nenhuma movimentação é confirmada sozinha.");
  }
  private void textChanged(String value){f.assistantText=value;f.assistantOperation=null;if(output!=null)output.removeAllViews();}
  private void example(String value){if(busy)return;input.setText(value);input.setSelection(input.length());input.requestFocus();}
@@ -34,9 +30,9 @@ final class FinanceAssistant {
   if(busy)return;android.view.inputmethod.InputMethodManager keyboard=(android.view.inputmethod.InputMethodManager)f.requireContext().getSystemService(android.content.Context.INPUT_METHOD_SERVICE);if(keyboard!=null)keyboard.hideSoftInputFromWindow(input.getWindowToken(),0);
   String text=input.getText().toString().trim();if(text.isEmpty()||text.length()>2500){error("Conte o valor e o que deseja fazer, em até 2.500 caracteres.");return;}if(f.assistantOperation==null)f.assistantOperation=id();output.removeAllViews();busy(true);
   try{if(InvestmentDraft.accepts(text)){InvestmentDraft draft=InvestmentDraft.parse(text);if(BuildConfig.LOCAL_ONLY){busy(false);investment(draft);}else new CdiRepository(f.requireContext()).refresh(false,(quote,message)->{if(!active())return;f.cdi=quote;f.cdiError=message;busy(false);try{investment(draft);}catch(Exception e){error(e.getMessage());}});return;}
-   if(BuildConfig.LOCAL_ONLY||BuildConfig.GROQ_API_KEY.trim().isEmpty()){preview(LocalCommandParser.parse(text,f.today()));return;}
-   JsonArray messages=new JsonArray();JsonObject system=new JsonObject();system.addProperty("role","system");system.addProperty("content",RemoteCommandCodec.prompt(f.today())+" Esta é exclusivamente a área Financeiro. Não crie TASK nem altere Agenda. Se não for financeiro, retorne [].");messages.add(system);JsonObject user=new JsonObject();user.addProperty("role","user");user.addProperty("content",text);messages.add(user);JsonObject body=new JsonObject();body.addProperty("model",RemoteCommandCodec.MODEL);body.addProperty("temperature",0);body.add("messages",messages);
-   ApiService api=new Retrofit.Builder().baseUrl("https://api.groq.com/").addConverterFactory(GsonConverterFactory.create()).build().create(ApiService.class);request=api.mandarParaIA("Bearer "+BuildConfig.GROQ_API_KEY.trim(),body);request.enqueue(new Callback<JsonObject>(){public void onResponse(Call<JsonObject> call,Response<JsonObject> response){if(!active())return;try{if(!response.isSuccessful()||response.body()==null)throw new IllegalStateException("A IA não respondeu (HTTP "+response.code()+"). Seu texto continua aqui.");preview(RemoteCommandCodec.parse(response.body().getAsJsonArray("choices").get(0).getAsJsonObject().getAsJsonObject("message").get("content").getAsString(),f.today()));}catch(Exception e){error(e.getMessage());}}public void onFailure(Call<JsonObject> call,Throwable failure){if(!call.isCanceled())error("Não foi possível conectar à IA. Seu texto foi preservado.");}});
+   if(BuildConfig.LOCAL_ONLY||!IaProxy.configurado()){preview(LocalCommandParser.parse(text,f.today()));return;}
+   // A frase vai para o proxy do Cogni, que monta o prompt da área Financeiro e guarda a chave da IA.
+   String today=f.today();request=IaProxy.enviar(text,today,"financeiro",new IaProxy.Resultado(){public void ok(String content){if(!active())return;try{preview(RemoteCommandCodec.parse(content,today));}catch(Exception e){error(e.getMessage());}}public void erro(String mensagem){if(active())error(mensagem);}});
   }catch(Exception e){error(e.getMessage());}
  }
  private static void sameRevision(FinanceState state,long revision){if(state.revision!=revision)throw new IllegalStateException("Seu financeiro mudou. Toque em ‘Revisar com o Cogni’ para atualizar a prévia.");}
@@ -68,5 +64,5 @@ final class FinanceAssistant {
    note(box,"Aportes ao fim do mês. Sem impostos, custos ou inflação. Retorno não garantido. Nenhum saldo ou plano de aporte foi alterado.");
   }reveal();}catch(Exception e){error(e.getMessage());}
  }
- void close(){closed=true;if(request!=null)request.cancel();}
+ void close(){closed=true;if(request!=null)request.run();}
 }

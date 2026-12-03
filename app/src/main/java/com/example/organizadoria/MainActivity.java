@@ -6,15 +6,12 @@ import android.widget.*;
 import androidx.appcompat.app.*;
 import androidx.recyclerview.widget.*;
 import com.example.organizadoria.financeiro.domain.*;
-import com.google.gson.*;
-import retrofit2.*;
-import retrofit2.converter.gson.GsonConverterFactory;
 import java.time.*;
 import java.util.*;
 
 public class MainActivity extends AppCompatActivity {
     private EditText input;private ImageButton send;private TarefaAdapter adapter;private AgendaFeed feed;
-    private Call<JsonObject> request;private boolean sending;private String pendingOperation,pendingText;
+    private Runnable cancelRequest;private boolean sending;private String pendingOperation,pendingText;
     @Override protected void onCreate(Bundle saved){
         super.onCreate(saved);SplashTransition.aplicar(this);setContentView(R.layout.activity_main);if(!Navigation.requireSession(this))return;
         Navigation.bind(this,R.id.nav_inicio);input=findViewById(R.id.inputComando);send=findViewById(R.id.btnEnviar);
@@ -29,7 +26,7 @@ public class MainActivity extends AppCompatActivity {
     @Override protected void onStop(){if(feed!=null)feed.stop();super.onStop();}
     @Override protected void onResume(){super.onResume();if(!Navigation.requireSession(this))return;Navigation.bind(this,R.id.nav_inicio);greeting();}
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(input!=null&&intent.getBooleanExtra("focarInput",false))input.requestFocus();}
-    @Override protected void onDestroy(){dotsHandler.removeCallbacks(dotsTick);if(request!=null)request.cancel();super.onDestroy();}
+    @Override protected void onDestroy(){dotsHandler.removeCallbacks(dotsTick);if(cancelRequest!=null)cancelRequest.run();super.onDestroy();}
     @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);state.putString("pendingOperation",pendingOperation);state.putString("pendingText",pendingText);}
     private void greeting(){
         int hour=LocalTime.now().getHour();((TextView)findViewById(R.id.textBomDia)).setText(hour>=5&&hour<12?"BOM DIA":hour>=12&&hour<18?"BOA TARDE":"BOA NOITE");
@@ -53,20 +50,16 @@ public class MainActivity extends AppCompatActivity {
         if(!text.equals(pendingText) || pendingOperation==null){pendingText=text;pendingOperation=FinanceEngine.id();}
         String today=LocalDate.now().toString(),operation=pendingOperation,uid=AppSession.uid(this);busy(true);
         if(BuildConfig.LOCAL_ONLY){try{confirm(text,LocalCommandParser.parse(text,today),operation,uid,today);}catch(Exception e){failure(e.getMessage());}return;}
-        String key=BuildConfig.GROQ_API_KEY.trim();if(key.isEmpty()){failure("A chave da IA não está configurada nesta instalação. Você pode registrar os dados pelas telas do Financeiro.");return;}
-        JsonArray messages=new JsonArray();JsonObject system=new JsonObject();system.addProperty("role","system");system.addProperty("content",RemoteCommandCodec.prompt(today));messages.add(system);
-        JsonObject user=new JsonObject();user.addProperty("role","user");user.addProperty("content",text);messages.add(user);
-        JsonObject body=new JsonObject();body.addProperty("model",RemoteCommandCodec.MODEL);body.addProperty("temperature",0);body.add("messages",messages);
-        ApiService api=new Retrofit.Builder().baseUrl("https://api.groq.com/").addConverterFactory(GsonConverterFactory.create()).build().create(ApiService.class);
-        request=api.mandarParaIA("Bearer "+key,body);request.enqueue(new Callback<JsonObject>(){
-            @Override public void onResponse(Call<JsonObject> call,Response<JsonObject> response){
+        if(!IaProxy.configurado()){failure("A IA não está configurada nesta instalação. Você pode registrar os dados pelas telas do Financeiro.");return;}
+        // A frase vai para o proxy do Cogni: a chave da IA e o prompt ficam só no servidor.
+        cancelRequest=IaProxy.enviar(text,today,"inicio",new IaProxy.Resultado(){
+            @Override public void ok(String content){
                 if(isDestroyed()||!Objects.equals(uid,AppSession.uid(MainActivity.this)))return;
-                if(!response.isSuccessful()||response.body()==null){failure("A IA não respondeu corretamente (HTTP "+response.code()+"). Seu texto foi preservado.");return;}
-                try{String content=response.body().getAsJsonArray("choices").get(0).getAsJsonObject().getAsJsonObject("message").get("content").getAsString();confirm(text,RemoteCommandCodec.parse(content,today),operation,uid,today);}
+                try{confirm(text,RemoteCommandCodec.parse(content,today),operation,uid,today);}
                 catch(RemoteCommandCodec.NadaParaRegistrar e){failure(e.getMessage());}
                 catch(Exception e){failure("Não consegui validar a resposta da IA: "+e.getMessage());}
             }
-            @Override public void onFailure(Call<JsonObject> call,Throwable error){if(!call.isCanceled())failure("Não foi possível conectar à IA. Seu texto foi preservado.");}
+            @Override public void erro(String mensagem){failure(mensagem);}
         });
     }
     // Prévia antes de gravar: a resposta da IA nunca é aplicada sem o usuário ver e confirmar.
@@ -97,8 +90,8 @@ public class MainActivity extends AppCompatActivity {
         boolean suspeito=SUSPEITO.matcher(text).find();
         if(suspeito)resumo.append("\n⚠️ Seu texto tem instruções incomuns. Confira se cada item foi você mesmo que pediu.");
         dialogo().setTitle(suspeito?"Revise com atenção":"Confirma o que vou registrar?").setMessage(resumo.toString().trim())
-            .setPositiveButton("Confirmar",(d,w)->execute(commands,operation,uid,today))
-            .setNegativeButton("Cancelar",(d,w)->busy(false)).setOnCancelListener(d->busy(false)).show();
+                .setPositiveButton("Confirmar",(d,w)->execute(commands,operation,uid,today))
+                .setNegativeButton("Cancelar",(d,w)->busy(false)).setOnCancelListener(d->busy(false)).show();
     }
     private void execute(List<OrganizerCommand> commands,String operation,String uid,String today){
         if(!Objects.equals(uid,AppSession.uid(this))){failure("A sessão mudou. Entre novamente.");return;}

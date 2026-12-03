@@ -23,7 +23,8 @@ android {
     }
 
     defaultConfig {
-        buildConfigField("String", "GROQ_API_KEY", "\"${properties.getProperty("GROQ_API_KEY").orEmpty().trim()}\"")
+        // Endereço do proxy do Cogni (pasta proxy/). A chave da IA não entra mais no APK.
+        buildConfigField("String", "PROXY_URL", "\"${properties.getProperty("PROXY_URL").orEmpty().trim()}\"")
         applicationId = "com.example.organizadoria"
         minSdk = 24
         targetSdk = 37
